@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Detect the 6-bit code in Leica M8 and M9 DNGs that lack an EXIF lens name.
+  A recognized XMP lens name takes priority over a MakerNote mapping. M9 menu
+  choices that reuse a code require manual assignment. Reference import
+  reports when a file contains only a code rather than treating it as a name.
 - Extract lens entries from selected reference DNGs, including EXIF/XMP
   lens details and Adobe profile references. Review and edit entries before
   importing; identical entries are grouped and unreadable files are reported.

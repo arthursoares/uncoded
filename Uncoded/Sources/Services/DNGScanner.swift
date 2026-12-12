@@ -4,11 +4,11 @@ import Foundation
 struct ScannedDNG: Identifiable, Hashable, Sendable {
     let url: URL
     let meta: TIFFReader.LensMetadata
-    /// Borrowed Leica codes the LensModel could name — more than one when the
-    /// camera string doesn't say which generation (see matchCandidates).
+    /// Borrowed Leica codes from LensModel or an M8/M9 MakerNote. A name can
+    /// match more than one code when it doesn't say which generation.
     let codeCandidates: [SixBitCode]
 
-    /// The borrowed code, when the LensModel names exactly one.
+    /// The borrowed code, when the metadata points to exactly one.
     var matchedCode: SixBitCode? { codeCandidates.count == 1 ? codeCandidates.first : nil }
 
     var id: URL { url }
@@ -17,14 +17,30 @@ struct ScannedDNG: Identifiable, Hashable, Sendable {
     /// The lens string the file currently claims, preferring EXIF over XMP.
     var claimedLens: String? { meta.lensModel ?? meta.auxLens }
 
+    var usesMakerNoteCode: Bool { meta.lensModel == nil && meta.leicaLensType != nil }
+
+    /// A menu alias is displayable but not safe to route by its numeric code.
+    var requiresManualAssignmentForFix: Bool {
+        usesMakerNoteCode && meta.leicaLensType?.isMenuSelection == true
+    }
+
     /// The lens the user's mappings send this file to, given a lookup from code
     /// to mapped lens. Candidates the user never mapped don't count, and a
     /// re-coded lens claiming several candidates is still one destination —
     /// only two different lenses are a real ambiguity.
     func mappedLens<Lens: Identifiable>(_ lensForCode: (String) -> Lens?) -> Lens? {
+        guard !requiresManualAssignmentForFix else { return nil }
         let claimed = codeCandidates.compactMap { lensForCode($0.code) }
         guard let first = claimed.first, claimed.allSatisfy({ $0.id == first.id }) else { return nil }
         return first
+    }
+}
+
+extension ScannedDNG {
+    /// Used for both the initial scan and the post-Fix/Revert refresh.
+    init(url: URL, meta: TIFFReader.LensMetadata) {
+        self.init(url: url, meta: meta, codeCandidates: SixBitTable.matchCandidates(
+            lensModel: meta.lensModel, leicaLensType: meta.leicaLensType?.raw))
     }
 }
 
@@ -74,9 +90,7 @@ enum DNGScanner {
                 outcome.unreadable += 1
                 continue
             }
-            outcome.files.append(ScannedDNG(
-                url: url, meta: meta,
-                codeCandidates: SixBitTable.matchCandidates(lensModel: meta.lensModel)))
+            outcome.files.append(ScannedDNG(url: url, meta: meta))
         }
         return outcome
     }
