@@ -6,16 +6,40 @@ final class LeicaMakerNoteTests: XCTestCase {
         let fixture = Fixture()
         let meta = try read(fixture.tiff(fixture.m8()))
         XCTAssertNil(meta.lensModel)
-        XCTAssertEqual(meta.leicaLensType, 122)
-        XCTAssertEqual(meta.leicaLensType.map { $0 & 3 }, 2)
+        XCTAssertEqual(meta.leicaLensType?.layout, .leica2)
+        XCTAssertEqual(meta.leicaLensType?.raw, 122)
+        XCTAssertEqual(meta.leicaLensType.map { $0.raw & 3 }, 2)
     }
 
     func testReadsM9NoteRelativeSubdirectoryAndKeepsLowBits() throws {
         let fixture = Fixture()
         let meta = try read(fixture.tiff(fixture.m9()))
         XCTAssertNil(meta.lensModel)
-        XCTAssertEqual(meta.leicaLensType, 131)
-        XCTAssertEqual(meta.leicaLensType.map { $0 & 3 }, 3)
+        XCTAssertEqual(meta.leicaLensType?.layout, .leica4)
+        XCTAssertEqual(meta.leicaLensType?.raw, 131)
+        XCTAssertEqual(meta.leicaLensType.map { $0.raw & 3 }, 3)
+    }
+
+    func testRecognizesOnlyDocumentedLeica4MenuSelectionTuples() throws {
+        let fixture = Fixture()
+        let aliases: [UInt32] = [6, 9, 29, 31, 39]
+        for id in aliases {
+            let raw = id << 2
+            let menu = try XCTUnwrap(read(fixture.tiff(fixture.m9(raw: raw))).leicaLensType)
+            XCTAssertEqual(menu.raw, raw)
+            XCTAssertTrue(menu.isMenuSelection)
+            for lowBits in UInt32(1)...3 {
+                let coded = try XCTUnwrap(read(fixture.tiff(fixture.m9(raw: raw | lowBits))).leicaLensType)
+                XCTAssertFalse(coded.isMenuSelection)
+            }
+            let m8 = try XCTUnwrap(read(fixture.tiff(fixture.m8(raw: raw))).leicaLensType)
+            XCTAssertFalse(m8.isMenuSelection)
+        }
+        let otherValues: [UInt32] = [0, 128]
+        for raw in otherValues {
+            let m9 = try XCTUnwrap(read(fixture.tiff(fixture.m9(raw: raw))).leicaLensType)
+            XCTAssertFalse(m9.isMenuSelection, "Zero low bits alone do not mark a menu alias")
+        }
     }
 
     func testM10HeaderAndNonLongLensTypeAreNotDecoded() throws {
@@ -66,8 +90,8 @@ final class LeicaMakerNoteTests: XCTestCase {
     func testMakerNoteFollowsTIFFByteOrder() throws {
         let le = Fixture()
         let be = Fixture(littleEndian: false)
-        XCTAssertEqual(try read(be.tiff(be.m8())).leicaLensType, 122)
-        XCTAssertEqual(try read(be.tiff(be.m9())).leicaLensType, 131)
+        XCTAssertEqual(try read(be.tiff(be.m8())).leicaLensType?.raw, 122)
+        XCTAssertEqual(try read(be.tiff(be.m9())).leicaLensType?.raw, 131)
         XCTAssertNil(try read(be.tiff(le.m8())).leicaLensType)
         XCTAssertNil(try read(le.tiff(be.m9())).leicaLensType)
         XCTAssertNil(try read(le.tiff(le.m8(raw: UInt32(122).byteSwapped))).leicaLensType)
@@ -118,10 +142,10 @@ final class LeicaMakerNoteTests: XCTestCase {
         }
 
         func m9(childLength: UInt32 = 18, childOffset: UInt32 = 26,
-                childType: UInt16 = 7, lensType: UInt16 = 4) -> Data {
+                childType: UInt16 = 7, lensType: UInt16 = 4, raw: UInt32 = 131) -> Data {
             let header = Data("LEICA0".utf8) + Data([3, 0])
             let root = ifd([entry(0x3400, childType, childLength, childOffset)])
-            let child = ifd([entry(0x3405, lensType, 1, 131)])
+            let child = ifd([entry(0x3405, lensType, 1, raw)])
             return header + root + child
         }
 

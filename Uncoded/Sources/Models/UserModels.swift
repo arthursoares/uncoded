@@ -49,9 +49,8 @@ extension UserLens {
 // MARK: - Recognising Uncoded's own output
 
 extension UserLens {
-    /// Matches a claimed name after trimming, ignoring case. Scan planning uses
-    /// this only when no Leica code matches, so previously fixed files can be
-    /// repaired even without an undo journal.
+    /// Matches a claimed name after trimming, ignoring case, so previously
+    /// fixed files can be recognized even without an undo journal.
     static func claiming(name: String?, in lenses: [UserLens]) -> UserLens? {
         guard let claimed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
               !claimed.isEmpty

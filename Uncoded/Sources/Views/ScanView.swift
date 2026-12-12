@@ -70,26 +70,22 @@ struct ScanView: View {
             }
 
             for file in session.results {
-                // A file whose name matches no code at all may still name one
-                // of the user's own lenses — Uncoded's own output, read back.
-                // Only frames with nothing for the code table to say are asked:
-                // where there are candidates, they and the mappings decide, and
-                // an ambiguity is an ambiguity.
-                let claimed = file.codeCandidates.isEmpty
+                // An EXIF-derived code keeps its precedence and ambiguity.
+                // A MakerNote fallback, however, may still hold the original
+                // borrowed code while XMP already names the user's actual lens.
+                let claimed = (file.codeCandidates.isEmpty || file.usesMakerNoteCode)
                     ? UserLens.claiming(file.meta, in: lenses) : nil
 
                 let resolution: Resolution
                 if let manual = session.overrides[file.url] {
                     resolution = Resolution(lens: manual, isManual: true,
                                             isClaimed: claimed != nil)
+                } else if let claimed {
+                    resolution = Resolution(lens: claimed, isManual: false, isClaimed: true)
                 } else if let lens = file.mappedLens({ lensByCode[$0] }) {
                     // When the camera string can't say which generation it is,
                     // the codes the user mapped say which lens they engraved.
                     resolution = Resolution(lens: lens, isManual: false)
-                } else if let claimed {
-                    // Already assigned, by the file itself. Not an override and
-                    // not a coded frame — just one Uncoded has been here before.
-                    resolution = Resolution(lens: claimed, isManual: false, isClaimed: true)
                 } else {
                     resolution = Resolution(lens: nil, isManual: false)
                 }
@@ -102,7 +98,8 @@ struct ScanView: View {
                 if resolution.lens != nil { mappedCount += 1 }
                 if state?.isFixed == true { fixedCount += 1 }
                 if state?.isFailure == true { failureCount += 1 }
-                if resolution.lens == nil, state == nil, !file.codeCandidates.isEmpty {
+                if resolution.lens == nil, state == nil, !file.codeCandidates.isEmpty,
+                   !file.requiresManualAssignmentForFix {
                     let codes = file.codeCandidates.map(\.code)
                     // Reaching here with any candidate mapped means two of them
                     // are mapped to *different* lenses — one mapped candidate
@@ -123,6 +120,9 @@ struct ScanView: View {
         /// metadata differs from the resolved lens.
         private static func target(file: ScannedDNG, resolution: Resolution,
                                    state: FrameFix?) -> FixTarget? {
+            // Even if XMP names a lens, a menu alias requires an explicit
+            // assignment before this frame can enter a write batch.
+            guard !file.requiresManualAssignmentForFix || resolution.isManual else { return nil }
             guard let lens = resolution.lens else { return nil }
             let alreadyWritten = state?.isFixed == true || resolution.isClaimed
             switch state {
@@ -945,7 +945,7 @@ private struct ScanFrameContextMenu<AssignMenu: View>: View {
             Divider()
             Button("Revert Fix…", action: onRevert)
                 .disabled(busy)
-        } else if resolution.lens == nil, !file.codeCandidates.isEmpty {
+        } else if resolution.lens == nil, !file.codeCandidates.isEmpty, !file.requiresManualAssignmentForFix {
             Divider()
             ForEach(file.codeCandidates, id: \.code) { candidate in
                 Button("Set Lens for Code \(candidate.code)…") {
@@ -1116,7 +1116,7 @@ private struct FrameStatus: View {
                             EngravedLabel("manual", color: Theme.rebate)
                         }
                     }
-                } else if file.matchedCode != nil {
+                } else if file.matchedCode != nil, !file.requiresManualAssignmentForFix {
                     detail(style == .sheet
                            ? "code not mapped"
                            : "code not mapped to one of your lenses", color: Theme.faint)
@@ -1125,8 +1125,11 @@ private struct FrameStatus: View {
                     detail(style == .sheet
                            ? "\(file.codeCandidates.count) possible codes — Uncoded won't guess"
                            : "code \(codes) — Uncoded won't guess which", color: Theme.faint)
-                } else if style == .sheet {
+                } else if style == .sheet, !file.requiresManualAssignmentForFix {
                     detail(file.claimedLens ?? "no lens metadata", color: Theme.faint)
+                }
+                if file.requiresManualAssignmentForFix, !resolution.isManual {
+                    detail("M9 menu selection: assign lens to fix", color: Theme.rebate)
                 }
                 RefixStatus(lens: refixLens, style: style)
             }
@@ -1218,7 +1221,9 @@ private struct FrameCell: View {
         var lines = [file.filename]
         if let claimed = file.claimedLens { lines.append("claims: \(claimed)") }
         if let code = file.matchedCode {
-            lines.append("code \(code.code) — \(code.lensName)")
+            lines.append(file.requiresManualAssignmentForFix
+                         ? "code \(code.code) — M9 menu selection; assign the lens by hand"
+                         : "code \(code.code) — \(code.lensName)")
         } else if file.codeCandidates.count > 1 {
             for candidate in file.codeCandidates {
                 lines.append("code \(candidate.code) — \(candidate.lensName)")
@@ -1272,7 +1277,9 @@ private struct ScanRow: View {
 
             if let code = file.matchedCode {
                 BitPatternView(code: code.code, dotSize: 7)
-                    .help("Borrowed code \(code.code) — \(code.lensName)")
+                    .help(file.requiresManualAssignmentForFix
+                          ? "Code \(code.code) — M9 menu selection; assign the lens by hand"
+                          : "Borrowed code \(code.code) — \(code.lensName)")
             } else {
                 Color.clear.frame(width: 60, height: 7)
             }

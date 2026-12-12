@@ -22,13 +22,32 @@ struct TIFFReader {
         var cameraModel: String?
         var lensMake: String?
         var lensModel: String?
-        var leicaLensType: UInt32? // raw M8/M9 value, including the low two bits
+        var leicaLensType: LeicaLensType?
         var lensSpec: String? // rendered from EXIF LensSpecification, e.g. "50mm f/1.2"
         var auxLens: String? // XMP aux:Lens
         var auxLensInfo: String? // XMP aux:LensInfo, e.g. "35/1 35/1 2/1 2/1"
         var profileName: String? // XMP crs:LensProfileName
         var profileFilename: String? // XMP crs:LensProfileFilename
         var profileDigest: String? // XMP crs:LensProfileDigest
+    }
+
+    struct LeicaLensType: Hashable, Sendable {
+        enum Layout: Hashable, Sendable { case leica2, leica4 }
+
+        let raw: UInt32 // includes the low two bits
+        let layout: Layout
+
+        /// These M9 menu choices reuse the upper six bits of a different lens.
+        var isMenuSelection: Bool {
+            // ExifTool Panasonic.pm, %leicaLensTypes: (6,0), (9,0), (29,0),
+            // (31,0), (39,0). (0,0) is uncoded, not a menu alias.
+            // https://github.com/exiftool/exiftool/blob/e2e11c5992fcbaa80503d9448a6932a14ce2ba31/lib/Image/ExifTool/Panasonic.pm#L46-L110
+            guard layout == .leica4, raw & 3 == 0 else { return false }
+            switch raw >> 2 {
+            case 6, 9, 29, 31, 39: return true
+            default: return false
+            }
+        }
     }
 
     private enum Tag {
@@ -103,7 +122,7 @@ struct TIFFReader {
     private static let leica2Header = Data([0x4C, 0x45, 0x49, 0x43, 0x41, 0, 0, 0])
     private static let leica4Header = Data([0x4C, 0x45, 0x49, 0x43, 0x41, 0x30, 3, 0])
 
-    private func leicaLensType(_ entry: TIFFEntry?) -> UInt32? {
+    private func leicaLensType(_ entry: TIFFEntry?) -> LeicaLensType? {
         // The outer EXIF 0x927C offset is TIFF-relative on both DNG variants.
         guard let entry, entry.type == 7, entry.count >= 8,
               let offset = Self.u32(data, at: entry.fieldOffset, littleEndian: littleEndian)
@@ -120,11 +139,14 @@ struct TIFFReader {
         else { return nil }
 
         let lensType: TIFFEntry?
+        let layout: LeicaLensType.Layout
         if header == Self.leica2Header {
+            layout = .leica2
             // M8 DNG: the LONG is inline in the root IFD. The adjacent 0x0313
             // payload was also verified as note-relative, but isn't read here.
             lensType = root[0x0310]
         } else {
+            layout = .leica4
             // On both M9 samples, 0x3400's offset is relative to the start of
             // the eight-byte MakerNote header, not the TIFF header or root IFD.
             // Bound the child IFD by both the UNDEFINED field and the note.
@@ -143,7 +165,7 @@ struct TIFFReader {
         guard let lensType, lensType.type == 4, lensType.count == 1,
               let raw = Self.u32(data, at: lensType.fieldOffset, littleEndian: littleEndian), raw <= 0xFF
         else { return nil }
-        return raw
+        return LeicaLensType(raw: raw, layout: layout)
     }
 
     // MARK: - IFD parsing

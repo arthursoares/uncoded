@@ -57,8 +57,9 @@ Successor to the `fix_6bit_exif` CLI.
   physical reality: the code is engraved on the lens.
 - Detection matches EXIF `LensModel` first via `LensNameParser` identities.
   Without that name, M8/M9 DNGs can supply a numeric Leica MakerNote LensType:
-  `value >> 2` gives the code and the low two bits don't affect matching.
-  The M11 writes no numeric code tag.
+  `value >> 2` gives the displayed code. A known XMP lens name outranks a
+  MakerNote mapping. Documented M9 menu aliases use the low two bits and
+  require manual assignment before Fix. The M11 writes no numeric code tag.
 - Lightroom reads XMP develop settings at import; already-imported photos
   need Metadata → Read Metadata from File (this caveat must stay in the
   fix confirmation dialog).

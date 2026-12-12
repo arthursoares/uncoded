@@ -91,7 +91,7 @@ final class ReferenceLensImporterTests: XCTestCase {
 
     func testNumericCodeAloneIsNotImportedAsAnActualLens() throws {
         var metadata = TIFFReader.LensMetadata()
-        metadata.leicaLensType = 131
+        metadata.leicaLensType = .init(raw: 131, layout: .leica4)
         XCTAssertThrowsError(try ReferenceLensImporter.entry(from: metadata, filename: "m9.dng")) {
             XCTAssertTrue($0.localizedDescription.contains("may be borrowed"))
             XCTAssertTrue($0.localizedDescription.contains("Add the lens manually"))
