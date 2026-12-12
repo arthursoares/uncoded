@@ -68,9 +68,21 @@ enum SixBitTable {
     /// when generations of the same lens wear different codes (Elmarit-M
     /// 28/2.8 III is 000011, IV is 011011) and the name — as camera strings do
     /// — carries no generation marker. Only the user knows which one is
-    /// engraved, so callers must not guess.
-    static func matchCandidates(lensModel: String?) -> [SixBitCode] {
-        guard let lensModel, let key = LensNameParser.key(of: lensModel) else { return [] }
+    /// engraved, so callers must not guess. Without a lens name, a recognized
+    /// Leica MakerNote can supply the code directly.
+    static func matchCandidates(lensModel: String?, leicaLensType: UInt32? = nil) -> [SixBitCode] {
+        // A present EXIF name wins even if it is unrecognized: a fixed DNG can
+        // still carry the original (borrowed) numeric code in its MakerNote.
+        guard let lensModel else {
+            guard let raw = leicaLensType, raw <= 0xFF else { return [] }
+            let bits = String(raw >> 2, radix: 2)
+            let code = String(repeating: "0", count: 6 - bits.count) + bits
+            // Generations can share a code. Return one row for that code, as
+            // name matching does, so these rows don't create a false ambiguity.
+            guard let row = byCode[code]?.first else { return [] }
+            return [row]
+        }
+        guard let key = LensNameParser.key(of: lensModel) else { return [] }
         // A name with a generation marker can name its exact row; without one
         // only the base can decide, and going through byName first would let
         // an unmarked row win beside marked generations.

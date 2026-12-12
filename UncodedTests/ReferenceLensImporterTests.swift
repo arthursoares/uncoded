@@ -89,6 +89,19 @@ final class ReferenceLensImporterTests: XCTestCase {
         }
     }
 
+    func testNumericCodeAloneIsNotImportedAsAnActualLens() throws {
+        var metadata = TIFFReader.LensMetadata()
+        metadata.leicaLensType = 131
+        XCTAssertThrowsError(try ReferenceLensImporter.entry(from: metadata, filename: "m9.dng")) {
+            XCTAssertTrue($0.localizedDescription.contains("may be borrowed"))
+            XCTAssertTrue($0.localizedDescription.contains("Add the lens manually"))
+        }
+
+        metadata.auxLens = "Voigtlander Nokton 50mm f/1.2"
+        let entry = try ReferenceLensImporter.entry(from: metadata, filename: "m9.dng")
+        XCTAssertEqual(entry.name, metadata.auxLens)
+    }
+
     func testReadGroupsIdenticalEntriesButKeepsConflictingVariants() throws {
         let folder = try temporaryFolder()
         let first = folder.appendingPathComponent("first.dng")

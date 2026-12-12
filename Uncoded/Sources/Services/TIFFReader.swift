@@ -22,6 +22,7 @@ struct TIFFReader {
         var cameraModel: String?
         var lensMake: String?
         var lensModel: String?
+        var leicaLensType: UInt32? // raw M8/M9 value, including the low two bits
         var lensSpec: String? // rendered from EXIF LensSpecification, e.g. "50mm f/1.2"
         var auxLens: String? // XMP aux:Lens
         var auxLensInfo: String? // XMP aux:LensInfo, e.g. "35/1 35/1 2/1 2/1"
@@ -35,6 +36,7 @@ struct TIFFReader {
         static let model: UInt16 = 0x0110
         static let xmp: UInt16 = 0x02BC
         static let exifIFD: UInt16 = 0x8769
+        static let makerNote: UInt16 = 0x927C
         static let lensSpec: UInt16 = 0xA432
         static let lensMake: UInt16 = 0xA433
         static let lensModel: UInt16 = 0xA434
@@ -90,21 +92,77 @@ struct TIFFReader {
             meta.lensMake = ascii(exif[Tag.lensMake])
             meta.lensModel = ascii(exif[Tag.lensModel])
             meta.lensSpec = lensSpecString(exif[Tag.lensSpec])
+            meta.leicaLensType = leicaLensType(exif[Tag.makerNote])
         }
 
         return meta
     }
 
+    // MARK: - Leica MakerNote
+
+    private static let leica2Header = Data([0x4C, 0x45, 0x49, 0x43, 0x41, 0, 0, 0])
+    private static let leica4Header = Data([0x4C, 0x45, 0x49, 0x43, 0x41, 0x30, 3, 0])
+
+    private func leicaLensType(_ entry: TIFFEntry?) -> UInt32? {
+        // The outer EXIF 0x927C offset is TIFF-relative on both DNG variants.
+        guard let entry, entry.type == 7, entry.count >= 8,
+              let offset = Self.u32(data, at: entry.fieldOffset, littleEndian: littleEndian)
+        else { return nil }
+        let start = Int(offset)
+        guard start >= 8, entry.count <= data.count - start else { return nil }
+        let noteEnd = start + entry.count
+        let rootStart = start + 8
+        let header = data.subdata(in: start..<rootStart)
+        // Match all eight bytes: the M10's LEICA\0\x02\0 has a four-BYTE
+        // 0x0310 with a different meaning. Read IFD fields in TIFF byte order.
+        guard header == Self.leica2Header || header == Self.leica4Header,
+              let root = try? parseIFD(at: rootStart, makerNoteEnd: noteEnd)
+        else { return nil }
+
+        let lensType: TIFFEntry?
+        if header == Self.leica2Header {
+            // M8 DNG: the LONG is inline in the root IFD. The adjacent 0x0313
+            // payload was also verified as note-relative, but isn't read here.
+            lensType = root[0x0310]
+        } else {
+            // On both M9 samples, 0x3400's offset is relative to the start of
+            // the eight-byte MakerNote header, not the TIFF header or root IFD.
+            // Bound the child IFD by both the UNDEFINED field and the note.
+            guard let subdir = root[0x3400], subdir.type == 7, subdir.count >= 6,
+                  let offset = Self.u32(data, at: subdir.fieldOffset, littleEndian: littleEndian)
+            else { return nil }
+            let relative = Int(offset)
+            let rootEnd = rootStart + 2 + root.count * 12 + 4
+            guard relative >= rootEnd - start, relative <= entry.count - subdir.count else { return nil }
+            let childStart = start + relative
+            guard let child = try? parseIFD(at: childStart, makerNoteEnd: childStart + subdir.count)
+            else { return nil }
+            lensType = child[0x3405]
+        }
+
+        guard let lensType, lensType.type == 4, lensType.count == 1,
+              let raw = Self.u32(data, at: lensType.fieldOffset, littleEndian: littleEndian), raw <= 0xFF
+        else { return nil }
+        return raw
+    }
+
     // MARK: - IFD parsing
 
-    private func parseIFD(at offset: Int) throws -> [UInt16: TIFFEntry] {
-        guard let countRaw = Self.u16(data, at: offset, littleEndian: littleEndian) else {
+    private func parseIFD(at offset: Int, makerNoteEnd: Int? = nil) throws -> [UInt16: TIFFEntry] {
+        let end = makerNoteEnd ?? data.count
+        guard offset >= 0, offset <= end - 6,
+              let countRaw = Self.u16(data, at: offset, littleEndian: littleEndian) else {
             throw ReadError.truncated
         }
         let count = Int(countRaw)
         // The 4-byte next-IFD pointer is part of the IFD: validate it here so
         // consumers (TIFFWriter's rebuild) can read the whole extent safely.
-        guard offset >= 0, offset + 2 + count * 12 + 4 <= data.count else { throw ReadError.truncated }
+        guard count * 12 <= end - offset - 6 else { throw ReadError.truncated }
+        let nextIFDField = offset + 2 + count * 12
+        // The recognized MakerNote IFDs are single directories, not chains.
+        if makerNoteEnd != nil, Self.u32(data, at: nextIFDField, littleEndian: littleEndian) != 0 {
+            throw ReadError.truncated
+        }
 
         var entries: [UInt16: TIFFEntry] = [:]
         for i in 0..<count {
@@ -113,6 +171,7 @@ struct TIFFReader {
                   let type = Self.u16(data, at: base + 2, littleEndian: littleEndian),
                   let entryCount = Self.u32(data, at: base + 4, littleEndian: littleEndian)
             else { throw ReadError.truncated }
+            if makerNoteEnd != nil, entries[tag] != nil { throw ReadError.truncated }
             entries[tag] = TIFFEntry(type: type, count: Int(entryCount), fieldOffset: base + 8)
         }
         return entries

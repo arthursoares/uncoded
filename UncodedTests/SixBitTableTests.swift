@@ -66,6 +66,16 @@ final class SixBitTableTests: XCTestCase {
         XCTAssertNil(SixBitTable.match(lensModel: "N/A"))
     }
 
+    func testNumericFallbackIgnoresLowBitsAndRejectsUnusedCodes() {
+        for lowBits in UInt32(0)...3 {
+            let candidates = SixBitTable.matchCandidates(lensModel: nil, leicaLensType: 128 | lowBits)
+            XCTAssertEqual(candidates.map(\.code), ["100000"])
+        }
+        XCTAssertTrue(SixBitTable.matchCandidates(lensModel: nil, leicaLensType: 255).isEmpty)
+        XCTAssertTrue(SixBitTable.matchCandidates(lensModel: nil, leicaLensType: 384).isEmpty,
+                      "Values wider than the format must not alias a known code")
+    }
+
     /// Rewrites a catalog name the way the camera writes it: "Summicron-M 35mm
     /// f/2 ASPH (I)" -> "Summicron-M 1:2/35 ASPH.", generation marker dropped.
     private func cameraFormat(_ catalog: String) -> String {

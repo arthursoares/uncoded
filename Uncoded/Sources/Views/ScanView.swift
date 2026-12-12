@@ -916,8 +916,7 @@ struct ScanView: View {
     private func refresh(_ url: URL) async {
         let updated: ScannedDNG? = await Task.detached(priority: .userInitiated) {
             guard let meta = try? TIFFReader.read(url: url) else { return nil }
-            return ScannedDNG(url: url, meta: meta,
-                              codeCandidates: SixBitTable.matchCandidates(lensModel: meta.lensModel))
+            return ScannedDNG(url: url, meta: meta)
         }.value
         guard let updated, let index = session.results.firstIndex(where: { $0.url == url }) else { return }
         session.results[index] = updated
@@ -1052,9 +1051,10 @@ private struct FrameStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: style == .sheet ? 3 : 1) {
             if style == .list {
-                Text(file.claimedLens ?? "no lens metadata")
+                let claim = file.claimedLens ?? file.matchedCode.map { "MakerNote code \($0.code)" }
+                Text(claim ?? "no lens metadata")
                     .font(.system(size: 11))
-                    .foregroundStyle(file.claimedLens == nil ? Theme.faint : Theme.dim)
+                    .foregroundStyle(claim == nil ? Theme.faint : Theme.dim)
                     .lineLimit(1)
             }
 

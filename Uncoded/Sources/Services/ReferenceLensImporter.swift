@@ -47,11 +47,14 @@ enum ReferenceLensImporter {
 
     enum ImportError: Error, LocalizedError {
         case missingLensName
+        case numericCodeOnly
 
         var errorDescription: String? {
             switch self {
             case .missingLensName:
                 return "No usable lens name was found in EXIF LensModel or XMP aux:Lens"
+            case .numericCodeOnly:
+                return "This DNG has only a Leica 6-bit code, which may be borrowed. Add the lens manually or use a DNG with a lens name."
             }
         }
     }
@@ -96,7 +99,10 @@ enum ReferenceLensImporter {
     static func entry(from metadata: TIFFReader.LensMetadata, filename: String) throws -> Entry {
         let exifName = cleaned(metadata.lensModel)
         let xmpName = cleaned(metadata.auxLens)
-        guard let name = exifName ?? xmpName else { throw ImportError.missingLensName }
+        guard let name = exifName ?? xmpName else {
+            if metadata.leicaLensType != nil { throw ImportError.numericCodeOnly }
+            throw ImportError.missingLensName
+        }
 
         let specs = metadataSpecs(metadata) ?? fallbackSpecs(name: name, metadata: metadata)
         return Entry(
